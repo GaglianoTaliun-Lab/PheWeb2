@@ -123,6 +123,19 @@ if (!LocusZoom.TransformationFunctions._items.has('percent')){
     });
 }
 
+// LocusZoom data source / panel id of a phenocode: LocusZoom namespaces only accept [A-Za-z0-9_]
+function panelId(phenocode) {
+    return phenocode.replace(/[^A-Za-z0-9_]/g, '__')
+}
+
+// Phenocode with its stratification suffix: from the stratification object if present, else already in the phenocode
+function fullPhenocode(pheno) {
+    if (pheno.stratification) {
+        return pheno.phenocode + "." + Object.values(pheno.stratification).join('.')
+    }
+    return pheno.phenocode
+}
+
 const data_sources_new = ref(null)
 const fetchData = async () => {
     
@@ -139,11 +152,12 @@ const fetchData = async () => {
     getPhenoData();
     phenocode_list.value.forEach( function (phenocode, i){
         // console.log("phenocode", phenocode)
-        var phenocode_list = phenocode.split("0")
+        var phenocode_list = phenocode.split(".")
         var stratification = '.' + phenocode_list.slice(-2).join('.')
-        // console.log("stratification", stratification)
-        if (!data_sources_new.value.has(phenocode)){
-            data_sources_new.value.add(phenocode, ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
+        console.log("stratification", stratification)
+        console.log("stratification", phenocode)
+        if (!data_sources_new.value.has(panelId(phenocode))){
+            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
         }
     });
 }
@@ -155,19 +169,14 @@ const getPhenoData = () => {
 
     // console.log("info", info.value)
 
-    if (info.value[0].stratification){
-        phenocode_list.value = info.value.map((pheno) => {return pheno.phenocode + "." + Object.values(pheno.stratification).join('.')})
-    } else {
-        phenocode_list.value = info.value.map((pheno) => {
-            // console.log("pheno", pheno)
-            return pheno.phenocode.replace(/\./g, "0");
-        })
-    }
+    // ------------- Full phenocode "<phenocode>.<ancestry>.<sex>" -------------
+    phenocode_list.value = info.value.map(fullPhenocode)
 
     phenocodeToStringPair.value = info.value.map((pheno) => {
-        var stratification = pheno.phenocode.replace(/\./g, "0").split("0").slice(-2).join(", ").replace(/\b\w/g, l => l.toUpperCase())
+        const phenocode = fullPhenocode(pheno)
+        const stratification = phenocode.split(".").slice(-2).join(", ").replace(/\b\w/g, l => l.toUpperCase())
         return {
-            phenocode: pheno.phenocode,
+            phenocode: phenocode,
             phenostring: pheno.phenostring + " (" + stratification + ")"
         }
     })
@@ -177,24 +186,22 @@ const getPhenoData = () => {
 }
 
 const all_panels = ref([])
-// "?ancestry=<ancestry>&sex=<sex>" of a panel ("<phenocode>0<ancestry>0<sex>"), from the original "<phenocode>.<ancestry>.<sex>"
+// "?ancestry=<ancestry>&sex=<sex>" of a panel "<phenocode>.<ancestry>.<sex>"
 function panelStratificationQuery(phenocode) {
-    const pheno = info.value.find(p => p.phenocode.replace(/\./g, "0") === phenocode);
-    const stratification = pheno ? pheno.phenocode.split('.').slice(1).join('.') : '';
+    const stratification = phenocode_list.value.includes(phenocode) ? phenocode.split('.').slice(-2).join('.') : '';
     return stratification ? stratificationToQuery(stratification) : '';
 }
 
 function createAssociationPanel(phenocode, template) {
     const phewas_query = panelStratificationQuery(phenocode);
     return LocusZoom.Layouts.get("panel", "association_catalog", {
-        namespace: { assoc: phenocode },
-        id: phenocode,
+        namespace: { assoc: panelId(phenocode) },
+        id: panelId(phenocode),
         height: 200,
         min_height: 200,
         margin: { top: 20 },
         title: { 
-            // text: phenocode.split('0').join(', '),
-            text: phenocodeToStringPair.value.find(p => p.phenocode === phenocode.split('0').join('.')).phenostring,
+            text: phenocodeToStringPair.value.find(p => p.phenocode === phenocode)?.phenostring ?? phenocode,
             style: {'font-size': '14px'},
             y: 15,
             x: 50,
@@ -314,7 +321,7 @@ const getPanels = () => {
     all_panels.value.push(
             function() {
                 var base = LocusZoom.Layouts.get("panel", "annotation_catalog", {
-                    namespace: { assoc: phenocode_list.value[0]},
+                    namespace: { assoc: panelId(phenocode_list.value[0]) },
                     height: 60, min_height: 52,
                     margin: { top: 30, bottom: 13 },
                     toolbar: { widgets: [] },
@@ -367,8 +374,8 @@ const getPanels = () => {
         })
     );
     phenocode_list.value.forEach( function (phenocode, i){
-        
-        let dynamicPart = phenocode
+
+        let dynamicPart = panelId(phenocode)
 
         var template = utils.tooltip_lztemplate.replace(/{{/g, `{{${dynamicPart}:`)
                             .replace(new RegExp(`{{${dynamicPart}:#if `, 'g'), `{{#if ${dynamicPart}:`)
@@ -384,7 +391,7 @@ const getPanels = () => {
 const layout_new = ref(null)
 const getLayout = () => {
     layout_new.value = LocusZoom.Layouts.get('plot', 'association_catalog', { // Override select fields of a pre-made layout 
-        namespace: { assoc: phenocode_list.value[0]},
+        namespace: { assoc: panelId(phenocode_list.value[0]) },
         width: 800,
         // height: 550,
         responsive_resize: true,
@@ -434,7 +441,7 @@ const getLayout = () => {
             }, {
                 type: 'download_png',
                 position: 'right',
-            }, LocusZoom.Layouts.get('toolbar_widgets', 'ldlz2_pop_selector')]
+            }, LocusZoom.Layouts.get('toolbar_widgets', 'ldlz2_pop_selector')].filter(widget => widget)
         },
         panels: all_panels.value, 
     });
@@ -489,11 +496,12 @@ const getPanelLDRefvar = (panelId) => {
 
 const addNewPanel = () => {
     getPhenoData();
+    const panel_ids = phenocode_list.value.map(panelId);
 
     // added panels use the LD reference variant of the first stratification already displayed
     if (!plot.value.state.ldrefvar) {
         const firstPanelId = plot.value.panel_ids_by_y_index.find(id =>
-            data_sources_new.value.has(id) && phenocode_list.value.includes(id));
+            data_sources_new.value.has(id) && panel_ids.includes(id));
         const refvar = firstPanelId ? getPanelLDRefvar(firstPanelId) : null;
         if (refvar) {
             plot.value.state.ldrefvar = refvar;
@@ -502,18 +510,18 @@ const addNewPanel = () => {
 
     phenocode_list.value.forEach(function (phenocode, i){
         // console.log("phenocode", phenocode)
-        var phenocode_list = phenocode.split("0")
+        var phenocode_list = phenocode.split(".")
         var stratification = '.' + phenocode_list.slice(-2).join('.')
-        if (!data_sources_new.value.has(phenocode)){
+        if (!data_sources_new.value.has(panelId(phenocode))){
             // console.log("adding new panel", phenocode)
-            let dynamicPart = phenocode
+            let dynamicPart = panelId(phenocode)
 
             var template = utils.tooltip_lztemplate.replace(/{{/g, `{{${dynamicPart}:`)
                                 .replace(new RegExp(`{{${dynamicPart}:#if `, 'g'), `{{#if ${dynamicPart}:`)
                                 .replace(new RegExp(`{{${dynamicPart}:\\/if}}`, 'g'), "{{/if}}");
 
             var extra_panel_layout = createAssociationPanel(phenocode, template)
-            data_sources_new.value.add(phenocode, ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
+            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
             plot.value.addPanel(extra_panel_layout);
         }
     })
@@ -524,7 +532,7 @@ const addNewPanel = () => {
     // console.log(typeof(phenocode_list.value))
     // console.log(phenocode_list.value)
     customKeys.forEach(key => {
-        if (!phenocode_list.value.includes(key)){
+        if (!panel_ids.includes(key)){
             // console.log("removing panel", key)
             plot.value.removePanel(key);
             if (data_sources_new.value._items.has(key)) {
