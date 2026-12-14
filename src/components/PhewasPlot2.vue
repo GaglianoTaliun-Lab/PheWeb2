@@ -47,9 +47,8 @@ const fetchData = async () => {
 
     var result = [];
     try {
-      const response = await axios.get(
-        `${api}/variant/${variantCode}/${props.stratification}`
-      );
+      const variantPath = props.stratification ? `${variantCode}/${props.stratification}` : variantCode;
+      const response = await axios.get(`${api}/variant/${variantPath}`);
       result.push(response.data);
       result[0].stratification = '.' + props.stratification;
     } catch (error) {
@@ -510,7 +509,7 @@ function onTickLeave(event) {
 }
 
 function sanitizeId(str) {
-  return String(str)
+  return "phewas-" + String(str)
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-_]/gi, '-') // replace anything not a-z, 0-9, - or _ with a dash

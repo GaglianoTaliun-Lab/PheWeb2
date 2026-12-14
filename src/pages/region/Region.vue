@@ -9,6 +9,9 @@ import Navbar from '@/components/Navbar.vue';
 import LocusZoomRegion from '@/components/LocusZoomRegion.vue'
 
 import { stratificationsToLabel, keyToLabel } from './Region.js';
+import { ENABLE_STRATIFICATIONS } from '@/config.js';
+
+const stratificationsEnabled = ENABLE_STRATIFICATIONS;
 
 const route = useRoute();
 const phenocode = route.params.phenocode;
@@ -26,13 +29,20 @@ const selectedStratifications = ref([])
 onMounted(async () => {
     try {
       const response = await axios.get(`${api}/phenotypes/${phenocode}/phenotypes_list`);
+
+      info.value = response.data;
+      phenostring.value = info.value[0].phenostring;
+
+      if (!stratificationsEnabled) {
+        chosenPlottingData.value = info.value;
+        refreshKey.value += 1;
+        return;
+      }
+
       const response_stratification = await axios.get(`${api}/variant/stratification_list`);
 
       stratification_list.value = response_stratification.data.sort((a, b) => a.localeCompare(b));
       selectedStratifications.value = [...stratification_list.value];
-
-      info.value = response.data;
-      phenostring.value = info.value[0].phenostring;
 
       onDisplayChoiceChange();
     }
@@ -85,7 +95,7 @@ function handlePanelRemoval(panelPhenocode){
 
 
 
-            <div class="d-flex align-items-center col-12 mt-1 mb-3">    
+            <div v-if="stratificationsEnabled" class="d-flex align-items-center col-12 mt-1 mb-3">    
               <div class="dropdown pt-1 pr-2" id="dropdown-data1">
                 <button :disabled="isDisabled" class="btn btn-primary btn-drop" id="button-data1">
                   Select stratifications <span class="arrow-container"><span class="arrow-down"></span></span>

@@ -61,6 +61,7 @@ PheWeb2 is a new version of the original [PheWeb](https://github.com/statgen/phe
     "all.combined" : "european.combined"})
    - **HG_BUILD_NUMBER:** The Human Genome version number used to query UCSC data. (Example: HG_BUILD_NUMBER = 38 or HG_BUILD_NUMBER = 19)
    - **ENABLE_INTERACTION_MODE:** Option to turn on/off the interaction mode depending on whether you have interaction results from your data
+   - **ENABLE_STRATIFICATIONS:** Option to turn on/off the second stratification dropdown on the phenotype page depending on whether your data is stratified. Should match `ENABLE_STRATIFICATIONS` in the backend `config.py`.
    
 
 4. To effectively represent your study, follow these steps to update the images:

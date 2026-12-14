@@ -129,8 +129,9 @@ const fetchData = async () => {
 
     phenocode_list.forEach( function (phenocode, i){
         var phenocode_list = phenocode.split(".")
-        var stratification = '.' + phenocode_list.slice(1).join('.')
-        data_sources_new.add(utils.fmt("assoc_study{0}",i+1), ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
+        var stratification = phenocode_list.slice(1).join('.')
+        var pheno_path = stratification ? phenocode_list[0] + "/." + stratification : phenocode_list[0]
+        data_sources_new.add(utils.fmt("assoc_study{0}",i+1), ["AssociationPheWeb", {url: api + "/phenotypes/"+ pheno_path + "/region/", source: i+1}])
 
     });
 

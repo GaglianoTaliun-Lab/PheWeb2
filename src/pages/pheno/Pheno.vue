@@ -53,6 +53,7 @@
                   </v-chip>
                 </div>
               </div>
+              <div v-else></div>
               <div class="data-portal d-none d-md-flex">
                 <a  v-if="linkUrl" :href="linkUrl" target="_blank" rel="noopener noreferrer"><u><b>Data Preview Portal</b></u> <i class="fas fa-external-link-alt"></i></a>
               </div>
@@ -80,7 +81,7 @@
                       </label> 
                   </div>
                 </div>
-                <div class="dropdown p-1" id="dropdown-data2" :class="{ 'dropdown-disabled': isDisabled || isLoading }">
+                <div class="dropdown p-1" id="dropdown-data2" v-if="stratificationsEnabled" :class="{ 'dropdown-disabled': isDisabled || isLoading }">
                   <button v-if="selectedStratification2 == 'No stratification'" class="btn btn-primary btn-drop" id="button-data2"> No stratification <span class="arrow-container"><span class="arrow-down"></span></span></button>
                   <button v-else  class="btn btn-primary btn-drop" id="button-data2"> {{keyToLabel(selectedStratification2) + " (" + sampleSizeLabel[selectedStratification2] + ")"}} <span class="arrow-container"><span class="arrow-down"></span></span></button>
                   <div class="dropdown-menu" id="dropdown-content-data2">
@@ -302,13 +303,14 @@ import InteractionMiamiPlot from '@/components/InteractionMiamiPlot.vue'
 import InteractionTable from '@/components/InteractionTable.vue';
 import IsFailing from '@/components/IsFailing.vue';
 import IsLoading from '@/components/IsLoading.vue';
-import { ENABLE_INTERACTION_MODE } from '@/config.js';
+import { ENABLE_INTERACTION_MODE, ENABLE_STRATIFICATIONS } from '@/config.js';
 import { chooseStratifications } from '@/utils/stratifications.js';
 
 import * as functions from './Pheno.js';
 
 const route = useRoute();
 const interactionModeEnabled = ENABLE_INTERACTION_MODE;
+const stratificationsEnabled = ENABLE_STRATIFICATIONS;
 
 const phenocode = route.params.phenocode;
 const url_query = route.query;
@@ -400,6 +402,11 @@ onMounted(async () => {
 
       info.value = response.data;
 
+      // Stratifications disabled: only keep the first one
+      if (!stratificationsEnabled) {
+        info.value = info.value.slice(0, 1);
+      }
+
       // -------------- Stratification selections --------------
 
       [selectedStratification1.value, selectedStratification2.value] = chooseDefaultStratifications(info.value, url_query);
@@ -409,8 +416,9 @@ onMounted(async () => {
 
       for (let i = 0; i < info.value.length; i++) {
         const phenocode = info.value[i].phenocode;
+
         const extraInfo = returnInteractionSuffix(info.value[i]) + returnStratificationSuffix(info.value[i]);
-        
+
         await generateQQs(phenocode, extraInfo);
         await fetchPlottingData(phenocode, extraInfo);
 
@@ -607,8 +615,24 @@ const downloadAll = () => {
   var downloads = []
 
   for (const pheno of info.value) {
-    var phenocode = pheno.phenocode + returnInteractionSuffix(pheno) + returnStratificationSuffix(pheno);
-    var api_link = `${api}/phenotypes/${pheno.phenocode}/${returnInteractionSuffix(pheno) + returnStratificationSuffix(pheno)}/download`;
+
+    let phenocode = pheno.phenocode
+    let api_link;
+
+    if (stratificationsEnabled){
+      phenocode +=  returnInteractionSuffix(pheno) + returnStratificationSuffix(pheno);
+      api_link = `${api}/phenotypes/${pheno.phenocode}/${returnInteractionSuffix(pheno) + returnStratificationSuffix(pheno)}/download`;
+    } else {
+
+      let interaction = returnInteractionSuffix(pheno);
+      if (interaction) {
+        phenocode +=  returnInteractionSuffix(pheno);
+        api_link = `${api}/phenotypes/${pheno.phenocode}/${returnInteractionSuffix(pheno) + returnStratificationSuffix(pheno)}/download`;
+      } else {
+        api_link = `${api}/phenotypes/${pheno.phenocode}/download`;
+      }
+    }
+    
     downloads.push({ url: api_link, filename: phenocode });
   }
 
@@ -646,7 +670,8 @@ const downloadCurrent = async () => {
     const downloads = [];
 
     const buildUrl = (phenocode, suffix, interactionChecked) => {
-        const base = `${api}/phenotypes/${phenocode}/${suffix}/download?`;
+        const phenoPath = suffix ? `${phenocode}/${suffix}` : phenocode;
+        const base = `${api}/phenotypes/${phenoPath}/download?`;
         const params = [
             `min_maf=${minFreq.value}`,
             `max_maf=${maxFreq.value}`,
@@ -661,10 +686,11 @@ const downloadCurrent = async () => {
     };
 
     const addDownload = (codeValue, stratificationKey) => {
-        if (codeValue !== "No stratification") {
+        if (codeValue && codeValue !== "No stratification") {
             const code = codeValue.split(".");
             const phenocode = code[0];
-            const suffix = "." + code.slice(1).join('.');
+            const suffix = code.length > 1 ? "." + code.slice(1).join('.') : "";
+            if (downloads.some(d => d.filename === `${phenocode}${suffix}.tsv`)) return;
             const url = buildUrl(phenocode, suffix, stratificationKey === 'interaction');
             downloads.push({ url, filename: `${phenocode}${suffix}.tsv` });
         }
@@ -757,7 +783,14 @@ async function generateQQs(phenocode, extraInfo){
 async function generateInteractionQQs(phenocode, extraInfo){
 
     try {
-        const response = await axios.get(`${api}/phenotypes/${phenocode}/${extraInfo}/qq`);
+        let response;
+        if (extraInfo) {
+          response = await axios.get(`${api}/phenotypes/${phenocode}/${extraInfo}/qq`);
+        }
+        else {
+          alert("there")
+          response = await axios.get(`${api}/phenotypes/${phenocode}/qq`);
+        }
         qqInteractionData.value[phenocode + extraInfo] = response.data;
     } catch (error) {
         console.log(`Error fetching QQ data for ${phenocode}:`, error);
@@ -767,7 +800,13 @@ async function generateInteractionQQs(phenocode, extraInfo){
 async function fetchPlottingData(phenocode, extraInfo){
 
   try {
-    const response = await axios.get(`${api}/phenotypes/${phenocode}/${extraInfo}/manhattan`);
+    let response;
+    if (extraInfo) {
+      response = await axios.get(`${api}/phenotypes/${phenocode}/${extraInfo}/manhattan`);
+    } else {
+      response = await axios.get(`${api}/phenotypes/${phenocode}/manhattan`);
+    }
+
     allPlottingData.value[phenocode + extraInfo] = response.data ; 
   } catch (error) {
       console.log(`Error fetching plotting data for ${phenocode}:`, error);
