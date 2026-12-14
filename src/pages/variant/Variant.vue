@@ -181,7 +181,7 @@
                 </div>
               </div>
 
-              <div class="dropdown pt-1 pr-2" :class="{ 'dropdown-disabled': isLoading || !isDisplayAllChecked }" id="dropdown-data1">
+              <div v-if="stratificationsEnabled" class="dropdown pt-1 pr-2" :class="{ 'dropdown-disabled': isLoading || !isDisplayAllChecked }" id="dropdown-data1">
                 <button class="btn btn-primary btn-drop" id="button-data1">
                   {{ keyToLabel(selectedStratification1).replace(/\b\w/g, l => l.toUpperCase()) }}
                   <span class="arrow-container"><span class="arrow-down"></span></span>
@@ -198,7 +198,7 @@
                   </label> 
                 </div>
               </div>
-              <div class="dropdown pt-1 pr-2" :class="{ 'dropdown-disabled': isLoading || !isDisplayAllChecked }" id="dropdown-data2">
+              <div v-if="stratificationsEnabled" class="dropdown pt-1 pr-2" :class="{ 'dropdown-disabled': isLoading || !isDisplayAllChecked }" id="dropdown-data2">
                 <button v-if="selectedStratification2 == 'No stratification'" class="btn btn-primary btn-drop" id="button-data2">
                   No stratification <span class="arrow-container"><span class="arrow-down"></span></span>
                 </button>
@@ -218,7 +218,7 @@
                   </label> 
                 </div>
               </div>
-              <v-chip
+              <v-chip v-if="stratificationsEnabled"
                 size="large"
                 label
                 :color="isDisplayAllChecked ? 'default' : 'primary'"
@@ -256,8 +256,8 @@
         <IsFailing v-if="isFailedPlotting" :isLoading="isLoading" :isFailed="isFailedPlotting" class="mt-10 mb-5"/>
         
         <div v-if="variant_list.length > 0 && selectedStratifications.length > 0">
-          <div v-if="!isDisplayAllChecked">
-            <VariantTable 
+          <div v-if="!stratificationsEnabled || !isDisplayAllChecked">
+            <VariantTable
               class="mb-10" 
               :key="refreshKey" 
               :selectedStratifications="selectedStratifications" 
@@ -316,10 +316,11 @@ import VariantCompareTable from '@/components/VariantCompareTable.vue';
 import IsLoading from '@/components/IsLoading.vue';
 import IsFailing from '@/components/IsFailing.vue';
 
-import { HG_BUILD_NUMBER, PRIORITY_STRATIFICATIONS, STRATIFICATION_CATEGORIES } from "@/config.js";
+import { HG_BUILD_NUMBER, PRIORITY_STRATIFICATIONS, STRATIFICATION_CATEGORIES, ENABLE_STRATIFICATIONS } from "@/config.js";
 import { chooseStratifications } from "@/utils/stratifications.js";
 
 const route = useRoute();
+const stratificationsEnabled = ENABLE_STRATIFICATIONS;
 
 const variantCode = route.params.variant_id;
 const stratification_list = ref(null);
@@ -409,19 +410,26 @@ onMounted(async () => {
     const response_nearest_genes = await axios.get(`${api}/variant/nearest_genes/${variantCode}`);
     nearest_genes.value = response_nearest_genes.data.nearest_genes;
 
-    const response_stratification = await axios.get(`${api}/variant/stratification_list`);
     const response_category = await axios.get(`${api}/variant/category_list`);
     const response_phenolist = await axios.get(`${api}/phenotypes/`)
 
-    stratification_list.value = JSON.parse(JSON.stringify(response_stratification.data));
     category_list.value = JSON.parse(JSON.stringify(response_category.data))
     pheno_list.value = JSON.parse(JSON.stringify(response_phenolist.data));
 
-    // stratifications displayed on load, the first one can be requested in the url query (e.g. ?ancestry=european&sex=female)
-    [selectedStratification1.value, selectedStratification2.value] = chooseStratifications(stratification_list.value, route.query);
+    if (stratificationsEnabled) {
+      const response_stratification = await axios.get(`${api}/variant/stratification_list`);
+      stratification_list.value = JSON.parse(JSON.stringify(response_stratification.data));
 
-    // set chosen variants to be male and female automatically
-    selectedStratifications.value = [selectedStratification1.value, selectedStratification2.value];
+      // stratifications displayed on load, the first one can be requested in the url query (e.g. ?ancestry=european&sex=female)
+      [selectedStratification1.value, selectedStratification2.value] = chooseStratifications(stratification_list.value, route.query);
+
+      // set chosen variants to be male and female automatically
+      selectedStratifications.value = [selectedStratification1.value, selectedStratification2.value];
+    } else {
+      // a single unstratified PheWAS
+      stratification_list.value = [""];
+      selectedStratifications.value = [""];
+    }
     selectedCategories.value = category_list.value;
 
     // we need to map here to get rid of the proxy
@@ -441,7 +449,9 @@ onMounted(async () => {
 });
 
 function onDisplayChoiceChange(){
-  if (!isDisplayAllChecked.value){
+  if (!stratificationsEnabled){
+    selectedStratifications.value = stratification_list.value;
+  } else if (!isDisplayAllChecked.value){
     isDisabled.value = true;
     selectedStratifications.value = stratification_list.value;
 
@@ -459,7 +469,7 @@ async function fetchPhewasPlottingData(stratification_list) {
   try {
     const requests = stratification_list.map(stratification =>
       axios
-        .get(`${api}/variant/${variantCode}/${stratification}`)
+        .get(`${api}/variant/${stratification ? `${variantCode}/${stratification}` : variantCode}`)
         .then(response => {
           const result = response.data;
           result.stratification = '.' + stratification;

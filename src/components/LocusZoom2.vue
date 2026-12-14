@@ -128,6 +128,18 @@ function panelId(phenocode) {
     return phenocode.replace(/[^A-Za-z0-9_]/g, '__')
 }
 
+// "<phenocode>.<ancestry>.<sex>" -> "<ancestry>.<sex>", "<phenocode>" -> ""
+function stratificationOf(phenocode) {
+    return phenocode.split('.').slice(1).join('.')
+}
+
+// API region url of a phenocode, with or without stratification
+function regionUrl(phenocode) {
+    const base = phenocode.split('.')[0]
+    const stratification = stratificationOf(phenocode)
+    return api + "/phenotypes/" + (stratification ? base + "/." + stratification : base) + "/region/"
+}
+
 // Phenocode with its stratification suffix: from the stratification object if present, else already in the phenocode
 function fullPhenocode(pheno) {
     if (pheno.stratification) {
@@ -152,12 +164,8 @@ const fetchData = async () => {
     getPhenoData();
     phenocode_list.value.forEach( function (phenocode, i){
         // console.log("phenocode", phenocode)
-        var phenocode_list = phenocode.split(".")
-        var stratification = '.' + phenocode_list.slice(-2).join('.')
-        console.log("stratification", stratification)
-        console.log("stratification", phenocode)
         if (!data_sources_new.value.has(panelId(phenocode))){
-            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
+            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: regionUrl(phenocode), source: i+1}])
         }
     });
 }
@@ -174,10 +182,10 @@ const getPhenoData = () => {
 
     phenocodeToStringPair.value = info.value.map((pheno) => {
         const phenocode = fullPhenocode(pheno)
-        const stratification = phenocode.split(".").slice(-2).join(", ").replace(/\b\w/g, l => l.toUpperCase())
+        const stratification = stratificationOf(phenocode).split(".").join(", ").replace(/\b\w/g, l => l.toUpperCase())
         return {
             phenocode: phenocode,
-            phenostring: pheno.phenostring + " (" + stratification + ")"
+            phenostring: stratification ? pheno.phenostring + " (" + stratification + ")" : pheno.phenostring
         }
     })
     // console.log("phenocodeToStringPair", phenocodeToStringPair.value)
@@ -188,7 +196,7 @@ const getPhenoData = () => {
 const all_panels = ref([])
 // "?ancestry=<ancestry>&sex=<sex>" of a panel "<phenocode>.<ancestry>.<sex>"
 function panelStratificationQuery(phenocode) {
-    const stratification = phenocode_list.value.includes(phenocode) ? phenocode.split('.').slice(-2).join('.') : '';
+    const stratification = phenocode_list.value.includes(phenocode) ? stratificationOf(phenocode) : '';
     return stratification ? stratificationToQuery(stratification) : '';
 }
 
@@ -510,8 +518,6 @@ const addNewPanel = () => {
 
     phenocode_list.value.forEach(function (phenocode, i){
         // console.log("phenocode", phenocode)
-        var phenocode_list = phenocode.split(".")
-        var stratification = '.' + phenocode_list.slice(-2).join('.')
         if (!data_sources_new.value.has(panelId(phenocode))){
             // console.log("adding new panel", phenocode)
             let dynamicPart = panelId(phenocode)
@@ -521,7 +527,7 @@ const addNewPanel = () => {
                                 .replace(new RegExp(`{{${dynamicPart}:\\/if}}`, 'g'), "{{/if}}");
 
             var extra_panel_layout = createAssociationPanel(phenocode, template)
-            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: api + "/phenotypes/"+ phenocode_list[0] +"/"+ stratification + "/region/", source: i+1}])
+            data_sources_new.value.add(panelId(phenocode), ["AssociationPheWeb", {url: regionUrl(phenocode), source: i+1}])
             plot.value.addPanel(extra_panel_layout);
         }
     })

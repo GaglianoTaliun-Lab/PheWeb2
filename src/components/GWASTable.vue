@@ -464,13 +464,13 @@
         try {
           const phenotype = await props.selectedStratification1.split('.')[0]
 
-          const n_stratifications_1 = props.selectedStratification1.split('.').length - 1; 
-          const n_stratifications_2 = props.selectedStratification1.split('.').length - 1; 
+          // "PHENO.all.both" -> "PHENO/.all.both", "PHENO" -> "PHENO"
+          const phenoPath = (key) => {
+            const suffix = key.split('.').slice(1).join('.');
+            return suffix ? `${phenotype}/.${suffix}` : phenotype;
+          };
 
-          const stratification1 = '.' + props.selectedStratification1.split('.').slice(-n_stratifications_1).join('.') 
-          const stratification2 = '.' + props.selectedStratification2.split('.').slice(-n_stratifications_2).join('.') 
-
-          const response1 = await axios.get(`${api}/phenotypes/${phenotype}/${stratification1}/manhattan`)
+          const response1 = await axios.get(`${api}/phenotypes/${phenoPath(props.selectedStratification1)}/manhattan`)
 
           pheno1.value = props.selectedStratification1;
           pheno2.value = props.selectedStratification2;
@@ -489,7 +489,7 @@
 
 
           if (props.selectedStratification2 != "No stratification" && props.selectedStratification2 !== props.selectedStratification1){
-            const response2 = await axios.get(`${api}/phenotypes/${phenotype}/${stratification2}/manhattan`)
+            const response2 = await axios.get(`${api}/phenotypes/${phenoPath(props.selectedStratification2)}/manhattan`)
             variants2.value = response2.data.unbinned_variants.map(item => ({
               ...item,
               variantid: `${item.chrom}-${item.pos}-${item.ref}-${item.alt}`,
