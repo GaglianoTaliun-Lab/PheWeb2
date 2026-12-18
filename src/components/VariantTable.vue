@@ -275,7 +275,7 @@
       if (!props.selectedStratifications.includes(v.stratification.slice(1))) return [];
 
       return v.phenos
-        .filter((pheno) => props.categoryList.includes(pheno.category))
+        .filter((pheno) => [].concat(pheno.category ?? []).some((categ) => props.categoryList.includes(categ)))
         .filter((pheno) => pheno.pval > 0)
         .map((pheno) => {
           const stratifications = Object.fromEntries(
@@ -286,7 +286,7 @@
           );
 
           return {
-            category: pheno.category,
+            category: [].concat(pheno.category ?? []).join(', '),
             phenostring: pheno.phenostring,
             effect_allele: props.effectAllele,
             phenocode: pheno.phenocode,

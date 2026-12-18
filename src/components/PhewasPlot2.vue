@@ -4,7 +4,7 @@ import { parseFields } from 'locuszoom/esm/helpers/display';
 import 'locuszoom/dist/locuszoom.css';
 import * as d3 from 'd3'
 import _ from 'underscore'
-import { onMounted, ref, watch, nextTick } from 'vue';
+import { onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
 import axios from 'axios';
 import * as utils from '@/pages/variant/Variant.js'
@@ -12,6 +12,7 @@ import IsLoading from '@/components/IsLoading.vue';
 import IsFailing from '@/components/IsFailing.vue';
 import { getItemSampleSize } from '../utils/formatters.js';
 import { stratificationToQuery } from '@/utils/stratifications.js';
+import { onLabelChange, emitLabelChange } from '@/utils/phewasLabelSync.js';
 
 const api = import.meta.env.VITE_APP_CLSA_PHEWEB_API_URL;
 
@@ -33,6 +34,20 @@ const isLoading = ref(true);
 const plot = ref(null)
 const data = ref(null)
 const xAxisTicks = ref([])
+
+// ---------- Labels ----------
+
+// one entry per panel, keyed by stratification (e.g. ".european.male"), each holding two dictionaries keyed by
+// pheno/category pair (see labelKey):
+//   default: the 10 most significant phenos of the panel, in their first category only
+//   displayed: the pairs whose label is displayed (initialized from default, toggled with ctrl + left click)
+let labels = {};
+
+// unregisters this plot from the label changes of the other plots (see phewasLabelSync.js)
+let stopLabelSync = () => {};
+
+// key of a pheno/category pair in the labels dictionaries
+const labelKey = (pheno) => `${pheno.phenocode}|${pheno.category}`;
 const categoryTooltip = ref({ visible: false, html: '', left: 0, top: 0, arrowLeft: 8 })
 const categoryTooltipEl = ref(null)
 const categoryTooltipLayout = custom_LocusZoom_Layouts_get('data_layer', 'phewas_pvalues', {
@@ -110,6 +125,150 @@ function withDownloadLayout(plot, generate) {
     }
 }
 
+
+{
+    class MultiCategoryLinks extends LocusZoom.DataLayers.get('orthogonal_line') {
+        render() {
+            const panel = this.parent;
+            const neglog10 = LocusZoom.TransformationFunctions.get('neglog10_handle0');
+            const scatter = Object.values(panel.data_layers).find(layer => layer.layout.type === 'scatter');
+
+            const points_by_phenocode = {};
+            ((scatter && scatter.data) || [])
+                .filter(d => neglog10(d.pval) > this.layout.offset)
+                .forEach(d => {
+                    (points_by_phenocode[d.phenocode] = points_by_phenocode[d.phenocode] || []).push(d);
+                });
+
+            this.data = Object.values(points_by_phenocode)
+                .filter(points => points.length > 1)
+                .map(points => _.sortBy(points, 'x'));
+
+            // one segment between each pair of consecutive points, starting 5px after the first point and ending 5px before the second
+            const gap = 5;
+            const y_scale = panel[`y${this.layout.y_axis.axis}_scale`];
+            const line = points => {
+                const coords = points.map(d => [panel.x_scale(d.x), y_scale(neglog10(d.pval))]);
+                let path = '';
+                for (let k = 1; k < coords.length; k++) {
+                    const [x1, y1] = coords[k - 1];
+                    const [x2, y2] = coords[k];
+                    const length = Math.hypot(x2 - x1, y2 - y1);
+                    if (length <= 2 * gap) continue;
+                    const ux = (x2 - x1) / length;
+                    const uy = (y2 - y1) / length;
+                    path += `M${x1 + gap * ux},${y1 + gap * uy}L${x2 - gap * ux},${y2 - gap * uy}`;
+                }
+                return path;
+            };
+
+            const selection = this.svg.group
+                .selectAll('path.lz-data_layer-line')
+                .data(this.data);
+
+            selection.enter()
+                .append('path')
+                .attr('class', 'lz-data_layer-line')
+                .merge(selection)
+                .attr('d', line)
+                .attr('fill', 'none')
+                .attr('stroke', 'black')
+                .attr('stroke-width', '2px')
+                .attr('stroke-dasharray', '1px 2px')
+                .style('pointer-events', 'none');
+
+            selection.exit().remove();
+        }
+    }
+    LocusZoom.DataLayers._items.delete('multi_category_links');
+    LocusZoom.DataLayers.add('multi_category_links', MultiCategoryLinks);
+}
+
+// ---------- Labels without sliding animation ----------
+
+// same as LocusZoom's scatter `separate_labels`, but every iteration is done at once instead of one per setTimeout,
+// so the labels are drawn directly at their final position instead of sliding there
+function separateLabelsWithoutAnimation() {
+    if (!this.layout.label) {
+        return;
+    }
+    const data_layer = this;
+    const alpha = 0.5;
+    const spacing = this.layout.label.spacing;
+    const min_y = 2 * spacing;
+    const max_y = data_layer.parent.layout.height - data_layer.parent.layout.margin.top - data_layer.parent.layout.margin.bottom - (2 * spacing);
+
+    // after ~150 iterations we're probably beyond diminishing returns
+    for (let iteration = 0; iteration < 150; iteration++) {
+        let again = false;
+
+        data_layer.label_texts.each(function () {
+            const a = this;
+            const da = d3.select(a);
+            const y1 = da.attr('y');
+            data_layer.label_texts.each(function () {
+                const b = this;
+                if (a === b) {
+                    return;
+                }
+                const db = d3.select(b);
+                // labels on opposite sides of the chart don't collide
+                if (da.attr('text-anchor') !== db.attr('text-anchor')) {
+                    return;
+                }
+                const abound = da.node().getBoundingClientRect();
+                const bbound = db.node().getBoundingClientRect();
+                const collision = abound.left < bbound.left + bbound.width + (2 * spacing) &&
+                    abound.left + abound.width + (2 * spacing) > bbound.left &&
+                    abound.top < bbound.top + bbound.height + (2 * spacing) &&
+                    abound.height + abound.top + (2 * spacing) > bbound.top;
+                if (!collision) {
+                    return;
+                }
+                again = true;
+
+                // push the two colliding labels up and down a little bit, keeping them inside the data layer
+                const y2 = db.attr('y');
+                const sign = abound.top < bbound.top ? 1 : -1;
+                const adjust = sign * alpha;
+                let new_a_y = +y1 - adjust;
+                let new_b_y = +y2 + adjust;
+                let delta;
+                if (new_a_y - (abound.height / 2) < min_y) {
+                    delta = +y1 - new_a_y;
+                    new_a_y = +y1;
+                    new_b_y += delta;
+                } else if (new_b_y - (bbound.height / 2) < min_y) {
+                    delta = +y2 - new_b_y;
+                    new_b_y = +y2;
+                    new_a_y += delta;
+                }
+                if (new_a_y + (abound.height / 2) > max_y) {
+                    delta = new_a_y - +y1;
+                    new_a_y = +y1;
+                    new_b_y -= delta;
+                } else if (new_b_y + (bbound.height / 2) > max_y) {
+                    delta = new_b_y - +y2;
+                    new_b_y = +y2;
+                    new_a_y -= delta;
+                }
+                da.attr('y', new_a_y);
+                db.attr('y', new_b_y);
+            });
+        });
+
+        if (!again) {
+            break;
+        }
+    }
+
+    // lines follow the labels
+    if (data_layer.layout.label.lines) {
+        const label_elements = data_layer.label_texts.nodes();
+        data_layer.label_lines.attr('y2', (d, i) => d3.select(label_elements[i]).attr('y'));
+    }
+}
+
 // SVG download button that exports the plot with the download layout
 if (!LocusZoom.Widgets._items.has('download_expanded')) {
     class DownloadExpanded extends LocusZoom.Widgets.get('download') {
@@ -139,7 +298,7 @@ function generatePlot(variant_list){
         order.push(variant.stratification)
     });
 
-    variant_list = reorderListByValues(variant_list, order, 'stratification')
+    variant_list = reorderListByValues(variant_list, order, 'stratification') 
 
     var best_neglog10_pval = 0;
 
@@ -173,6 +332,13 @@ function generatePlot(variant_list){
 
     variant_list.forEach(variant => {
         neglog10_significance_threshold_list.push(-Math.log10(0.05 / variant.phenos.length))
+    })
+
+    // one entry per pheno/category pair, so that category is a single string from here on
+    variant_list.forEach(variant => {
+        variant.phenos = variant.phenos.flatMap(pheno =>
+            [].concat(pheno.category ?? []).map(categ => ({ ...pheno, category: categ }))
+        );
     })
 
     var panel_list = []
@@ -239,6 +405,7 @@ function generatePlot(variant_list){
             data.forEach(function(d, i) {
                 data[i].x = global_category_offset[data[i].category] + i;
                 data[i].id = i.toString();
+                data[i].show_label = !!labels[variant_list[panel_int].stratification].displayed[labelKey(data[i])];
                 trans.forEach(function(transformation, t){
                     if (typeof transformation === "function"){
                         data[i][outnames[t]] = transformation(data[i][fields[t]]);
@@ -262,6 +429,7 @@ function generatePlot(variant_list){
     const category_rank = Object.fromEntries(global_unique_categories.map((c, i) => [c, i]));
 
     // _.sortBy is a stable sort, so phenos stay sorted by phenocode within each category
+
     variant_list.forEach(variant => {
         variant.phenos = _.sortBy(variant.phenos, d => category_rank[d.category] ?? Infinity);
     })
@@ -277,17 +445,17 @@ function generatePlot(variant_list){
     });
     });
 
-
-
-
     // const category20 = d3.schemeCategory10.concat(d3.schemeCategory10);  /* d3 removed category20, so I make this terrible version */
 
     // var largest_number_of_categories = unique_categories_list.reduce((a, b) => (b.length > a.length ? b : a));
     // var color_by_category_all = d3.scaleOrdinal((largest_number_of_categories.length > 10) ? category20 : d3.schemeCategory10).domain(largest_number_of_categories)
 
     variant_list.forEach((variant, j) => {
-        // remove variants which do not belong to unique_categories_list (unchecked categories)
+        // remove pheno/category pairs which do not belong to unique_categories_list (unchecked categories)
         variant.phenos = variant.phenos.filter(pheno => unique_categories_list[j].includes(pheno.category));
+
+        // phenos are sorted by x, so the first time a phenocode is seen is its first category in the plot
+        const seen_phenocodes = new Set();
 
         variant.phenos.forEach(function(d, i) {
             d.phewas_code = d.phenocode;
@@ -296,7 +464,27 @@ function generatePlot(variant_list){
             d.color = color_by_category_all(d.category);
             d.sample_size = getItemSampleSize(d);
             d.idx = i;
+            d.first_category = !seen_phenocodes.has(d.phenocode);
+            seen_phenocodes.add(d.phenocode);
         });
+
+    });
+
+    // at most 10 labels per panel: the 10 most significant phenos (in their first category),
+    // only if >=75% of the significance threshold and >=25% of the best p-value (by neglog10)
+    labels = {};
+    variant_list.forEach((variant, j) => {
+        const default_labels = Object.fromEntries(
+            _.sortBy(variant.phenos.filter(d =>
+                    d.first_category
+                    && d.pval >= 0
+                    && neglog10_handle0(d.pval) > neglog10_significance_threshold_list[j] * 3/4
+                    && neglog10_handle0(d.pval) > best_neglog10_pval / 4
+                ), 'pval')
+                .slice(0, 10)
+                .map(d => [labelKey(d), true])
+        );
+        labels[variant.stratification] = { default: default_labels, displayed: { ...default_labels } };
     });
 
     var data_sources = new LocusZoom.DataSources()
@@ -304,7 +492,6 @@ function generatePlot(variant_list){
 
     variant_list.forEach((variant,i) => {
 
-        // pheno page opens on this panel's stratification (".all.female" -> "?ancestry=all&sex=female")
         const pheno_query = stratificationToQuery(variant_list[i].stratification.split('.').slice(1).join('.'));
 
         panel_list.push(
@@ -338,6 +525,11 @@ function generatePlot(variant_list){
                         unnamespaced: true,
                         offset: neglog10_significance_threshold_list[i],
                     }),
+                    {
+                        id: 'multi_category_links',
+                        type: 'multi_category_links',
+                        offset: neglog10_significance_threshold_list[i],
+                    },
                     custom_LocusZoom_Layouts_get('data_layer', 'phewas_pvalues', {
                         unnamespaced: true,
                         id_field: 'idx',
@@ -374,18 +566,12 @@ function generatePlot(variant_list){
                                           "Sample size: <strong>{{sample_size}}</strong><br>" +
                                           "<br>" + 
                                           "<a href=\"" + window.location.origin + "/phenotypes/{{phewas_code}}" + pheno_query + "\"" + ">Go to Pheno Page</a>"),
-                        // Show labels that are: in the top 10, and (by neglog10) >=75% of sig threshold, and >=25% of best
+                        // Show labels displayed for this stratification (see labels)
                         "label.text": "{{phewas_string}}",
-                        "label.filters": (function() {
-                            var ret = [
-                                {field:"pval|neglog10_handle0", operator:">", value:neglog10_significance_threshold_list[i] * 3/4},
-                                {field:"pval|neglog10_handle0", operator:">", value:best_neglog10_pval / 4}
-                            ];
-                            if (variant_list[0].phenos.length > 10) { // TODO: instead of first 60, we need to first 10 per trait.
-                                ret.push({field:"pval", operator:"<", value:_.sortBy(variant_list[i].phenos.map(_.property('pval')))[100]});
-                            }
-                            return ret;
-                        })(),
+                        "label.filters": [
+                            // only the labels displayed for this stratification (see labels)
+                            {field:"show_label", operator:"=", value:true}
+                        ],
                         //"behaviors.onclick": [{action:"link", href:window.location.origin+"/phenotypes/{{phewas_code}}"}],
                     }),
                 ],
@@ -401,7 +587,7 @@ function generatePlot(variant_list){
                     return {
                         style: {fill: pheno.color, "font-size":"11px", "font-weight":"bold", "text-anchor":"start"},
                         transform: "translate(15, 0) rotate(50)",
-                        text: pheno.category,
+                        text: pheno.category.length > 20 ? pheno.category.slice(0, 20) + "..." : pheno.category,
                         category_name: pheno.category,
                         color: pheno.color,
                         n_phenos: last_phenos.filter(p => p.category === pheno.category).length,
@@ -425,8 +611,66 @@ function generatePlot(variant_list){
 
     plot.value = LocusZoom.populate("#" + sanitizeId(props.stratification), data_sources, layout);
 
+    // labels placed without sliding animation, only for the scatter layers of this plot
+    Object.values(plot.value.panels).forEach(panel => {
+        Object.values(panel.data_layers)
+            .filter(layer => layer.layout.type === 'scatter')
+            .forEach(layer => { layer.separate_labels = separateLabelsWithoutAnimation; });
+    });
+
+    // ---------- Toggle labels with ctrl / alt + left click ----------
+
+    // show or hide the label of a pheno/category pair in a panel
+    const setLabel = (panel, key, value) => {
+        const scatter = Object.values(panel.data_layers).find(layer => layer.layout.type === 'scatter');
+        const panel_labels = labels[variant_list[+panel.id].stratification];
+        if (!scatter || !panel_labels) return;
+
+        panel_labels.displayed[key] = value;
+
+        // a panel still loading gets the label from labels when its data arrives
+        if (!scatter.initialized) return;
+
+        // update the points already loaded, then redraw the points and their labels
+        (scatter.data || []).forEach(point => {
+            if (labelKey(point) === key) point.show_label = value;
+        });
+        scatter.render();
+    };
+
+    // ctrl + left click on a point or on its label toggles the label of its pheno/category pair in this plot,
+    // alt + left click does the same and applies the new state to the other plots (other stratifications)
+    // (element_clicked is emitted by LocusZoom for any click in a scatter layer, points and labels included, even after a re-render)
+    plot.value.on('element_clicked', (event) => {
+        if (!d3.event || !(d3.event.ctrlKey || d3.event.altKey)) return;
+
+        const panel = event.target;
+        const d = event.data;
+        const panel_labels = labels[variant_list[+panel.id].stratification];
+        if (!panel_labels || !d || d.phenocode === undefined) return;
+
+        const key = labelKey(d);
+        const value = !panel_labels.displayed[key];
+        setLabel(panel, key, value);
+
+        if (d3.event.altKey) {
+            emitLabelChange(props.stratification, key, value);
+        }
+    });
+
+    // label changes made with alt + left click in the other plots
+    stopLabelSync();
+    stopLabelSync = onLabelChange(({ source, key, displayed }) => {
+        if (source === props.stratification || !plot.value) return;
+        Object.values(plot.value.panels).forEach(panel => setLabel(panel, key, displayed));
+    });
+
     return;
 }
+
+onUnmounted(() => {
+    stopLabelSync();
+});
 
 onMounted(async () => {
 

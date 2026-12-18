@@ -133,33 +133,6 @@
 
         <div class="d-flex align-items-center col-12 mt-1">
 
-            <!-- <div class="mb-1 d-none d-md-flex">
-                <div >
-                  <v-chip
-                    :disabled="isLoading"
-                    size="x-large"
-                    label
-                    :color="isDisplayAllChecked ? 'default' : 'primary'"
-                    filter
-                    :filter-icon="isDisplayAllChecked ? '' : 'mdi-check'"
-                    @click="isDisplayAllChecked = !isDisplayAllChecked; onDisplayChoiceChange() "
-                  >
-                    Show All PheWAS
-                  </v-chip>
-                </div>
-            </div> -->
-
-            <!-- <div class="display-choice">
-              <h3><label class="mr-2 mt-4" >Compare Two Stratifications</label>
-                <input class="mr-4 custom-checkbox"
-                type="checkbox"
-                id="display-choice"
-                v-model="isDisplayAllChecked"
-                @change="onDisplayChoiceChange"
-                />
-              </h3>
-            </div> -->
-
           </div>
 
           <div class="d-flex justify-content-md-between">
@@ -308,9 +281,7 @@ import { maf_range, keyToLabel } from './Variant.js';
 import {getItemSampleSize } from '../../utils/formatters.js';
 
 import Navbar from '@/components/Navbar.vue';
-import PhewasPlot from '@/components/PhewasPlot.vue';
 import PhewasPlot2 from '@/components/PhewasPlot2.vue';
-import PhewasPlot3 from '@/components/PhewasPlot3.vue';
 import VariantTable from '@/components/VariantTable.vue';
 import VariantCompareTable from '@/components/VariantCompareTable.vue';
 import IsLoading from '@/components/IsLoading.vue';
@@ -430,7 +401,7 @@ onMounted(async () => {
       stratification_list.value = [""];
       selectedStratifications.value = [""];
     }
-    selectedCategories.value = category_list.value;
+    selectedCategories.value = [...category_list.value];
 
     // we need to map here to get rid of the proxy
     fetchPhewasPlottingData(
@@ -519,6 +490,9 @@ const effectAlleleToLabel = (variantCode) => {
 
 const handleCheckboxChange = () => {
 
+  // keep the checked categories in the same order as the dropdown
+  selectedCategories.value = category_list.value.filter((category) => selectedCategories.value.includes(category));
+
   chosen_variants.value = JSON.parse(JSON.stringify(
   variant_list.value
     .filter((variant) => 
@@ -526,7 +500,7 @@ const handleCheckboxChange = () => {
     )
     .map((variant) => ({
       ...variant,
-      phenos: variant.phenos.filter((pheno) => selectedCategories.value.includes(pheno.category))
+      phenos: variant.phenos.filter((pheno) => [].concat(pheno.category ?? []).some((categ) => selectedCategories.value.includes(categ)))
     }))
   ));
 
@@ -544,7 +518,7 @@ const formattedVariantList = computed(() => {
                 );
 
                 return {
-                    category: pheno.category,
+                    category: [].concat(pheno.category ?? []).join(', '),
                     phenostring: pheno.phenostring,
                     ...stratFields, // dynamic stratification values
                     pval: pheno.pval,

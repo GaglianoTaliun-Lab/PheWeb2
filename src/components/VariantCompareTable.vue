@@ -330,7 +330,7 @@ import { formatScientific, roundEAF, getItemSampleSize } from '../utils/formatte
       ) return [];
 
       return v.phenos
-          .filter(pheno => props.categoryList.includes(pheno.category))
+          .filter(pheno => [].concat(pheno.category ?? []).some(categ => props.categoryList.includes(categ)))
           .map(pheno => {
               const isPvalNegative = pheno.pval === -1;
 
@@ -342,7 +342,7 @@ import { formatScientific, roundEAF, getItemSampleSize } from '../utils/formatte
               );
 
               return {
-                  category: pheno.category,
+                  category: [].concat(pheno.category ?? []).join(', '),
                   phenostring: pheno.phenostring,
                   effect_allele: props.effectAllele,
                   phenocode: pheno.phenocode,
@@ -411,7 +411,7 @@ import { formatScientific, roundEAF, getItemSampleSize } from '../utils/formatte
   // New computed properties for dynamic hints
   const firstCategory = computed(() => {
     const firstItem = formattedVariantList.value[0];
-    return firstItem ? `Try "${firstItem.category}"` : 'Enter category';
+    return firstItem ? `Try "${firstItem.category_variant1 || firstItem.category_variant2}"` : 'Enter category';
   });
   
   const firstPhenotype = computed(() => {
@@ -446,7 +446,7 @@ import { formatScientific, roundEAF, getItemSampleSize } from '../utils/formatte
   const filteredVariantList = computed(() => {
     return formattedVariantList.value.filter(item => {
       const categoryMatch = filteredCategory.value === 'All' || 
-        item.category.toLowerCase().includes(filteredCategory.value.toLowerCase());
+        (item.category_variant1 || item.category_variant2 || '').toLowerCase().includes(filteredCategory.value.toLowerCase());
       const phenoMatch = filteredPheno.value === 'All' || 
         item.phenostring.toLowerCase().includes(filteredPheno.value.toLowerCase());
       return categoryMatch && phenoMatch;
