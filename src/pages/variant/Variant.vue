@@ -215,9 +215,7 @@
               </v-row>
             </div>  
           </div>
-        <!-- <div v-if="chosen_variants.length > 0">
-          <PhewasPlot :key="refreshKey" :variantList="chosen_variants" :uniqueCategoriesList="category_list"/>
-        </div> -->
+
 
         <div v-for="stratification in selectedStratifications" :key="stratification + '-' + refreshKey">
           <PhewasPlot2 :stratification="stratification" :categoryList="selectedCategories" :selectedStratifications="selectedStratifications" />
@@ -384,7 +382,8 @@ onMounted(async () => {
     const response_category = await axios.get(`${api}/variant/category_list`);
     const response_phenolist = await axios.get(`${api}/phenotypes/`)
 
-    category_list.value = JSON.parse(JSON.stringify(response_category.data))
+    // categories sorted from the longest name to the shortest
+    category_list.value = JSON.parse(JSON.stringify(response_category.data)).sort((a, b) => b.length - a.length)
     pheno_list.value = JSON.parse(JSON.stringify(response_phenolist.data));
 
     if (stratificationsEnabled) {

@@ -41,10 +41,14 @@ const xAxisTicks = ref([])
 // pheno/category pair (see labelKey):
 //   default: the 10 most significant phenos of the panel, in their first category only
 //   displayed: the pairs whose label is displayed (initialized from default, toggled with ctrl + left click)
+//   hidden: the displayed labels kept while the labels are hidden with the toggle labels button
+//   positions: offset in pixels {dx, dy} and text-anchor of the labels, relative to their point,
+//              set by the automatic placement of the first render and by drag
 let labels = {};
 
 // unregisters this plot from the label changes of the other plots (see phewasLabelSync.js)
 let stopLabelSync = () => {};
+
 
 // key of a pheno/category pair in the labels dictionaries
 const labelKey = (pheno) => `${pheno.phenocode}|${pheno.category}`;
@@ -96,34 +100,24 @@ function custom_LocusZoom_Layouts_get(layout_type, layout_name, customizations) 
     return layout;
 }
 
-// ---------- Download ----------
+// ---------- Panel margins ----------
 const LABELLED_PANEL_MARGIN_BOTTOM = 150;
-const DOWNLOAD_MARGIN_BOTTOM = 400;
-const DOWNLOAD_EXTRA_MARGIN_RIGHT = 200;
 
-// lay out panels flagged with `download_margin` with these margins while `generate` runs, then restore them
-function withDownloadLayout(plot, generate) {
-    const panels = Object.values(plot.panels).filter(panel => panel.layout.download_margin);
-    const saved = panels.map(panel => ({ height: panel.layout.height, margin: { ...panel.layout.margin } }));
+// ---------- X ticks ----------
 
-    panels.forEach(panel => {
-        const { bottom, extra_right } = panel.layout.download_margin;
-        panel.layout.height += bottom - panel.layout.margin.bottom;
-        panel.layout.margin.bottom = bottom;
-        panel.layout.margin.right += extra_right;
-    });
-    plot.positionPanels();
+const XTICK_FONT = 'bold 11px "Helvetica Neue", Helvetica, Arial, sans-serif';
+const XTICK_ANGLE = 50 * Math.PI / 180;
 
-    try {
-        return generate();
-    } finally {
-        panels.forEach((panel, i) => {
-            panel.layout.height = saved[i].height;
-            Object.assign(panel.layout.margin, saved[i].margin);
-        });
-        plot.positionPanels();
-    }
+// bottom margin of the labelled panel so that every rotated x tick fits
+function xtickMarginBottom(categories) {
+    const context = document.createElement('canvas').getContext('2d');
+    context.font = XTICK_FONT;
+    const width = Math.max(0, ...categories.map(category => context.measureText(category).width));
+    const height = 10 + width * Math.sin(XTICK_ANGLE) + 11 * Math.cos(XTICK_ANGLE) + 15;
+    return Math.max(LABELLED_PANEL_MARGIN_BOTTOM, Math.ceil(height));
 }
+
+
 
 
 {
@@ -140,12 +134,13 @@ function withDownloadLayout(plot, generate) {
                     (points_by_phenocode[d.phenocode] = points_by_phenocode[d.phenocode] || []).push(d);
                 });
 
-            this.data = Object.values(points_by_phenocode)
+            // no link when hidden with the toggle links button
+            this.data = panel.links_hidden ? [] : Object.values(points_by_phenocode)
                 .filter(points => points.length > 1)
                 .map(points => _.sortBy(points, 'x'));
 
-            // one segment between each pair of consecutive points, starting 5px after the first point and ending 5px before the second
-            const gap = 5;
+            // one segment between each pair of consecutive points, starting 7px after the first point and ending 7px before the second
+            const gap = 7;
             const y_scale = panel[`y${this.layout.y_axis.axis}_scale`];
             const line = points => {
                 const coords = points.map(d => [panel.x_scale(d.x), y_scale(neglog10(d.pval))]);
@@ -172,7 +167,7 @@ function withDownloadLayout(plot, generate) {
                 .merge(selection)
                 .attr('d', line)
                 .attr('fill', 'none')
-                .attr('stroke', 'black')
+                .attr('stroke', '#9ecae1')
                 .attr('stroke-width', '2px')
                 .attr('stroke-dasharray', '1px 2px')
                 .style('pointer-events', 'none');
@@ -269,15 +264,113 @@ function separateLabelsWithoutAnimation() {
     }
 }
 
-// SVG download button that exports the plot with the download layout
-if (!LocusZoom.Widgets._items.has('download_expanded')) {
-    class DownloadExpanded extends LocusZoom.Widgets.get('download') {
-        _generateSVG() {
-            return withDownloadLayout(this.parent_plot, () => super._generateSVG());
+
+// Labels buttons: emit `toggle_labels` / `reset_labels` on their panel, handled by the plot
+
+// show / hide the labels, its text follows the labels state of the panel (panel.labelsShown set by the plot)
+class ToggleLabels extends LocusZoom.Widgets.get('BaseWidget') {
+    update() {
+        const shown = this.parent_panel.labelsShown ? this.parent_panel.labelsShown() : true;
+        // both texts stacked in the same grid cell, the other one invisible: the button is always as wide as the longest text
+        const [visible, invisible] = shown ? ['Hide labels', 'Show labels'] : ['Show labels', 'Hide labels'];
+        const html = `<span style="display: inline-grid;">`
+            + `<span style="grid-area: 1 / 1;">${visible}</span>`
+            + `<span style="grid-area: 1 / 1; visibility: hidden;">${invisible}</span>`
+            + `</span>`;
+        if (this.button) {
+            if (this.button.html !== html) this.button.setHtml(html).update();
+            return this;
         }
+        this.button = new (LocusZoom.Widgets.get('_Button'))(this)
+            .setColor(this.layout.color)
+            .setHtml(html)
+            .setTitle('Show or hide the labels')
+            .setOnclick(() => this.parent_panel.emit('toggle_labels', true));
+        this.button.show();
+        return this;
     }
-    LocusZoom.Widgets._items.set('download_expanded', DownloadExpanded);
 }
+LocusZoom.Widgets._items.delete('toggle_labels');
+LocusZoom.Widgets.add('toggle_labels', ToggleLabels);
+
+// show / hide the links between the points of a same pheno in different categories, shown by default
+class ToggleLinks extends LocusZoom.Widgets.get('BaseWidget') {
+    update() {
+        const shown = !this.parent_panel.links_hidden;
+        // both texts stacked in the same grid cell, the other one invisible: the button is always as wide as the longest text
+        const [visible, invisible] = shown ? ['Hide links', 'Show links'] : ['Show links', 'Hide links'];
+        const html = `<span style="display: inline-grid;">`
+            + `<span style="grid-area: 1 / 1;">${visible}</span>`
+            + `<span style="grid-area: 1 / 1; visibility: hidden;">${invisible}</span>`
+            + `</span>`;
+        if (this.button) {
+            if (this.button.html !== html) this.button.setHtml(html).update();
+            return this;
+        }
+        this.button = new (LocusZoom.Widgets.get('_Button'))(this)
+            .setColor(this.layout.color)
+            .setHtml(html)
+            .setTitle('Show or hide the links between the points of a same phenotype in different categories')
+            .setOnclick(() => {
+                const panel = this.parent_panel;
+                panel.links_hidden = !panel.links_hidden;
+                const links = panel.data_layers['multi_category_links'];
+                if (links) links.render();
+                this.update();
+            });
+        this.button.show();
+        return this;
+    }
+}
+LocusZoom.Widgets._items.delete('toggle_links');
+LocusZoom.Widgets.add('toggle_links', ToggleLinks);
+
+// back to the default labels at their automatic position
+class ResetLabels extends LocusZoom.Widgets.get('BaseWidget') {
+    update() {
+        if (this.button) {
+            return this;
+        }
+        this.button = new (LocusZoom.Widgets.get('_Button'))(this)
+            .setColor(this.layout.color)
+            .setHtml('Reset labels')
+            .setTitle('Show the default labels at their automatic position')
+            .setOnclick(() => this.parent_panel.emit('reset_labels', true));
+        this.button.show();
+        return this;
+    }
+}
+LocusZoom.Widgets._items.delete('reset_labels');
+LocusZoom.Widgets.add('reset_labels', ResetLabels);
+
+// help text about the labels shortcuts, shown in the toolbar with the buttons
+class LabelsHelp extends LocusZoom.Widgets.get('BaseWidget') {
+    show() {
+        if (!this.selector) {
+            this.selector = this.parent.selector.append('div')
+                .attr('class', `lz-toolbar-${this.layout.position}`)
+                .style('padding', '3px 0 0 0')
+                .style('color', '#555')
+                .html('Toggle label : <b>Ctrl + click</b> &nbsp;·&nbsp; '
+                    + 'Toggle label every stratifications : <b>Alt + click variant/label</b> &nbsp;·&nbsp; '
+                    + 'Move label : <b>Click & drag</b>');
+        }
+        this.selector.style('visibility', 'visible');
+        return this.update();
+    }
+
+    // start the text after the title of the panel (stratification name)
+    update() {
+        const title = this.parent_panel.title && this.parent_panel.title.node();
+        if (this.selector && title && title.getBBox) {
+            const box = title.getBBox();
+            this.selector.style('margin-left', `${box.x + box.width + 24}px`);
+        }
+        return this;
+    }
+}
+LocusZoom.Widgets._items.delete('labels_help');
+LocusZoom.Widgets.add('labels_help', LabelsHelp);
 
 function reorderListByValues(dictList, orderedValues, key ) {
     const dictMap = dictList.reduce((map, obj) => {
@@ -484,7 +577,7 @@ function generatePlot(variant_list){
                 .slice(0, 10)
                 .map(d => [labelKey(d), true])
         );
-        labels[variant.stratification] = { default: default_labels, displayed: { ...default_labels } };
+        labels[variant.stratification] = { default: default_labels, displayed: { ...default_labels }, hidden: null, positions: {} };
     });
 
     var data_sources = new LocusZoom.DataSources()
@@ -511,8 +604,12 @@ function generatePlot(variant_list){
                                 color: 'red',
                                 suppress_confirm : 'false'
                         },
-                        {type: "download_expanded", position: "right"},
+                        {type: "download", position: "right"},
                         {type: "download_png", position: "right"},
+                        {type: "toggle_labels", position: "right", color: "green"},
+                        {type: "reset_labels", position: "right", color: "green"},
+                        {type: "toggle_links", position: "right", color: "blue"},
+                        {type: "labels_help", position: "left"},
                     ]
                 },
                 id: i.toString(),
@@ -572,6 +669,7 @@ function generatePlot(variant_list){
                             // only the labels displayed for this stratification (see labels)
                             {field:"show_label", operator:"=", value:true}
                         ],
+                        "label.lines.style.stroke-dasharray": "3px 2px",
                         //"behaviors.onclick": [{action:"link", href:window.location.origin+"/phenotypes/{{phewas_code}}"}],
                     }),
                 ],
@@ -587,7 +685,7 @@ function generatePlot(variant_list){
                     return {
                         style: {fill: pheno.color, "font-size":"11px", "font-weight":"bold", "text-anchor":"start"},
                         transform: "translate(15, 0) rotate(50)",
-                        text: pheno.category.length > 20 ? pheno.category.slice(0, 20) + "..." : pheno.category,
+                        text: pheno.category,
                         category_name: pheno.category,
                         color: pheno.color,
                         n_phenos: last_phenos.filter(p => p.category === pheno.category).length,
@@ -596,9 +694,10 @@ function generatePlot(variant_list){
                 })
     xAxisTicks.value = panel_list[panel_list.length -1]["axes"]["x"]["ticks"]
 
-    panel_list[panel_list.length -1]['margin']['bottom'] = LABELLED_PANEL_MARGIN_BOTTOM
-    panel_list[panel_list.length -1]['height'] += LABELLED_PANEL_MARGIN_BOTTOM
-    panel_list[panel_list.length -1]['download_margin'] = { bottom: DOWNLOAD_MARGIN_BOTTOM, extra_right: DOWNLOAD_EXTRA_MARGIN_RIGHT }
+    const xtick_categories = xAxisTicks.value.map(tick => tick.category_name);
+    const xtick_margin = xtickMarginBottom(xtick_categories);
+    panel_list[panel_list.length -1]['margin']['bottom'] = xtick_margin
+    panel_list[panel_list.length -1]['height'] += xtick_margin
 
     var layout = {
         state: {
@@ -611,31 +710,153 @@ function generatePlot(variant_list){
 
     plot.value = LocusZoom.populate("#" + sanitizeId(props.stratification), data_sources, layout);
 
-    // labels placed without sliding animation, only for the scatter layers of this plot
+    // ---------- Move labels by drag ----------
+
+    // pixel coordinates of a point, set by LocusZoom's scatter layer
+    const LZ_X = Symbol.for('lzX');
+    const LZ_Y = Symbol.for('lzY');
+
+    // make the line between a point and its label end at the start or the end of the label, whichever is closest to the point
+    const followLabel = (layer, line_node, text_node) => {
+        if (!line_node) return;
+        const line = d3.select(line_node);
+        const point_x = +line.attr('x1');
+        const box = text_node.getBBox();
+        const gap = layer.layout.label.spacing / 2;
+        const start = box.x - gap;
+        const end = box.x + box.width + gap;
+        line.attr('x2', Math.abs(point_x - start) <= Math.abs(point_x - end) ? start : end)
+            .attr('y2', +d3.select(text_node).attr('y'));
+    };
+
+    // offset and text-anchor of a label relative to its point
+    const labelPosition = (text_node, d) => {
+        const text = d3.select(text_node);
+        return { dx: +text.attr('x') - d[LZ_X], dy: +text.attr('y') - d[LZ_Y], anchor: text.style('text-anchor') };
+    };
+
+    // put back the labels moved by drag, attach every line to the closest side of its label, then make every label draggable
+    const placeMovedLabels = (layer) => {
+        const positions = labels[variant_list[+layer.parent.id].stratification].positions;
+        const line_nodes = layer.label_lines ? layer.label_lines.nodes() : [];
+
+        layer.label_texts.each(function (d, i) {
+            const position = positions[labelKey(d)];
+            if (position) {
+                d3.select(this)
+                    .attr('x', d[LZ_X] + position.dx)
+                    .attr('y', d[LZ_Y] + position.dy)
+                    .style('text-anchor', position.anchor);
+            }
+            followLabel(layer, line_nodes[i], this);
+
+            // no tooltip on the label: hovering or clicking it doesn't reach LocusZoom's behaviors of the layer,
+            // ctrl / alt + left click still toggles the label (element_clicked emitted here instead of by LocusZoom)
+            d3.select(this)
+                .on('mouseover.no_tooltip', () => d3.event.stopPropagation())
+                .on('mouseout.no_tooltip', () => d3.event.stopPropagation())
+                .on('click.no_tooltip', () => {
+                    d3.event.stopPropagation();
+                    if (d3.event.ctrlKey || d3.event.altKey) {
+                        layer.parent.emit('element_clicked', d, true);
+                    }
+                });
+
+            // left click drag moves the label (d3.drag ignores ctrl + click, and a drag doesn't trigger a click)
+            let moved = false;
+            d3.select(this)
+                .call(d3.drag()
+                    .on('start', () => { moved = false; })
+                    .on('drag', function () {
+                        // no tooltip while a label is dragged
+                        if (!moved) {
+                            layer.dragging_label = true;
+                            layer.destroyTooltip(d);
+                        }
+                        moved = true;
+                        const text = d3.select(this);
+                        text.attr('x', +text.attr('x') + d3.event.dx)
+                            .attr('y', +text.attr('y') + d3.event.dy);
+
+                        // keep the whole label inside the plot area of the panel
+                        const panel = layer.parent;
+                        const max_x = layer.parent_plot.layout.width - panel.layout.margin.left - panel.layout.margin.right;
+                        const max_y = panel.layout.height - panel.layout.margin.top - panel.layout.margin.bottom;
+                        const box = this.getBBox();
+                        const shift_x = Math.max(0, -box.x) - Math.max(0, box.x + box.width - max_x);
+                        const shift_y = Math.max(0, -box.y) - Math.max(0, box.y + box.height - max_y);
+                        text.attr('x', +text.attr('x') + shift_x)
+                            .attr('y', +text.attr('y') + shift_y);
+
+                        followLabel(layer, line_nodes[i], this);
+                    })
+                    .on('end', function () {
+                        layer.dragging_label = false;
+                        // a simple click without movement doesn't pin the label
+                        if (!moved) return;
+                        positions[labelKey(d)] = labelPosition(this, d);
+                    }));
+        });
+    };
+
+    // labels automatically placed (flipped and separated, without sliding animation) only on the first render,
     Object.values(plot.value.panels).forEach(panel => {
         Object.values(panel.data_layers)
             .filter(layer => layer.layout.type === 'scatter')
-            .forEach(layer => { layer.separate_labels = separateLabelsWithoutAnimation; });
+            .forEach(layer => {
+                const flip_labels = layer.flip_labels;
+                layer.flip_labels = function () {
+                    if (!this.labels_placed) flip_labels.call(this);
+                };
+
+                layer.separate_labels = function () {
+                    if (!this.labels_placed) {
+                        separateLabelsWithoutAnimation.call(this);
+                        const positions = labels[variant_list[+this.parent.id].stratification].positions;
+                        this.label_texts.each(function (d) {
+                            if (!positions[labelKey(d)]) positions[labelKey(d)] = labelPosition(this, d);
+                        });
+                        this.labels_placed = true;
+                    }
+                    placeMovedLabels(this);
+                };
+
+                // no tooltip shown while a label is dragged
+                const showOrHideTooltip = layer.showOrHideTooltip;
+                layer.showOrHideTooltip = function (...args) {
+                    if (this.dragging_label) return this;
+                    return showOrHideTooltip.apply(this, args);
+                };
+            });
     });
 
     // ---------- Toggle labels with ctrl / alt + left click ----------
 
-    // show or hide the label of a pheno/category pair in a panel
-    const setLabel = (panel, key, value) => {
-        const scatter = Object.values(panel.data_layers).find(layer => layer.layout.type === 'scatter');
-        const panel_labels = labels[variant_list[+panel.id].stratification];
-        if (!scatter || !panel_labels) return;
+    // scatter layer and labels of a panel
+    const panelLabels = (panel) => ({
+        scatter: Object.values(panel.data_layers).find(layer => layer.layout.type === 'scatter'),
+        panel_labels: labels[variant_list[+panel.id].stratification],
+    });
 
-        panel_labels.displayed[key] = value;
-
-        // a panel still loading gets the label from labels when its data arrives
-        if (!scatter.initialized) return;
-
-        // update the points already loaded, then redraw the points and their labels
+    // apply the displayed labels to the points already loaded, redraw the points and their labels, update the buttons
+    const refreshLabels = (panel) => {
+        const { scatter, panel_labels } = panelLabels(panel);
+        if (panel.toolbar) panel.toolbar.update();
+        // a panel still loading gets the labels from labels when its data arrives
+        if (!scatter || !panel_labels || !scatter.initialized) return;
         (scatter.data || []).forEach(point => {
-            if (labelKey(point) === key) point.show_label = value;
+            point.show_label = !!panel_labels.displayed[labelKey(point)];
         });
         scatter.render();
+    };
+
+    // show or hide the label of a pheno/category pair in a panel
+    const setLabel = (panel, key, value) => {
+        const { panel_labels } = panelLabels(panel);
+        if (!panel_labels) return;
+        panel_labels.displayed[key] = value;
+        if (value) panel_labels.hidden = null;
+        refreshLabels(panel);
     };
 
     // ctrl + left click on a point or on its label toggles the label of its pheno/category pair in this plot,
@@ -656,6 +877,45 @@ function generatePlot(variant_list){
         if (d3.event.altKey) {
             emitLabelChange(props.stratification, key, value);
         }
+    });
+
+    // ---------- Labels buttons ----------
+
+    // text of the toggle labels button
+    Object.values(plot.value.panels).forEach(panel => {
+        panel.labelsShown = () => {
+            const { panel_labels } = panelLabels(panel);
+            return !panel_labels || Object.values(panel_labels.displayed).some(Boolean);
+        };
+    });
+
+    // labels shown: hide them (kept in hidden), no label shown: show the hidden ones, or the default ones
+    plot.value.on('toggle_labels', (event) => {
+        const panel = event.target;
+        const { panel_labels } = panelLabels(panel);
+        if (!panel_labels) return;
+
+        if (panel.labelsShown()) {
+            panel_labels.hidden = panel_labels.displayed;
+            panel_labels.displayed = {};
+        } else {
+            panel_labels.displayed = panel_labels.hidden || { ...panel_labels.default };
+            panel_labels.hidden = null;
+        }
+        refreshLabels(panel);
+    });
+
+    // default labels, placed again automatically (moved positions forgotten)
+    plot.value.on('reset_labels', (event) => {
+        const panel = event.target;
+        const { scatter, panel_labels } = panelLabels(panel);
+        if (!panel_labels) return;
+
+        panel_labels.displayed = { ...panel_labels.default };
+        panel_labels.hidden = null;
+        panel_labels.positions = {};
+        if (scatter) scatter.labels_placed = false;
+        refreshLabels(panel);
     });
 
     // label changes made with alt + left click in the other plots
