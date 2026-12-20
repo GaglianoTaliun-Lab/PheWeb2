@@ -140,19 +140,15 @@ function xtickMarginBottom(categories) {
                 .map(points => _.sortBy(points, 'x'));
 
             // one segment between each pair of consecutive points, starting 7px after the first point and ending 7px before the second
-            const gap = 7;
+            const gap = 10;
             const y_scale = panel[`y${this.layout.y_axis.axis}_scale`];
             const line = points => {
-                const coords = points.map(d => [panel.x_scale(d.x), y_scale(neglog10(d.pval))]);
+                const y = y_scale(neglog10(points[0].pval));
+                const xs = points.map(d => panel.x_scale(d.x));
                 let path = '';
-                for (let k = 1; k < coords.length; k++) {
-                    const [x1, y1] = coords[k - 1];
-                    const [x2, y2] = coords[k];
-                    const length = Math.hypot(x2 - x1, y2 - y1);
-                    if (length <= 2 * gap) continue;
-                    const ux = (x2 - x1) / length;
-                    const uy = (y2 - y1) / length;
-                    path += `M${x1 + gap * ux},${y1 + gap * uy}L${x2 - gap * ux},${y2 - gap * uy}`;
+                for (let k = 1; k < xs.length; k++) {
+                    if (xs[k] - xs[k - 1] <= 2 * gap) continue;
+                    path += `M${xs[k - 1] + gap},${y}H${xs[k] - gap}`;
                 }
                 return path;
             };
@@ -188,13 +184,12 @@ function separateLabelsWithoutAnimation() {
         return;
     }
     const data_layer = this;
-    const alpha = 0.5;
+    const alpha = 5;
     const spacing = this.layout.label.spacing;
     const min_y = 2 * spacing;
     const max_y = data_layer.parent.layout.height - data_layer.parent.layout.margin.top - data_layer.parent.layout.margin.bottom - (2 * spacing);
 
-    // after ~150 iterations we're probably beyond diminishing returns
-    for (let iteration = 0; iteration < 150; iteration++) {
+    for (let iteration = 0; iteration < 50; iteration++) {
         let again = false;
 
         data_layer.label_texts.each(function () {
