@@ -68,7 +68,7 @@
     }
     
     try {
-      const response = await axios.get(`${api}/autocomplete?query=${encodeURIComponent(inputText.toUpperCase())}`)
+      const response = await axios.get(`${api}/autocomplete/?query=${encodeURIComponent(inputText.toUpperCase())}`)
       console.log('DEBUG: response.data.suggestions:', response.data.suggestions)
       const processedItems = []
       

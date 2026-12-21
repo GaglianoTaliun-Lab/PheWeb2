@@ -74,7 +74,7 @@
       return
     }
     // console.log('DEBUG: searchQuery', searchQuery.value)
-    const response = await axios.get(`${api}/autocomplete?query=${encodeURIComponent(searchQuery.value.toUpperCase())}`)
+    const response = await axios.get(`${api}/autocomplete/?query=${encodeURIComponent(searchQuery.value.toUpperCase())}`)
     const processedItems = []
         
     try {
